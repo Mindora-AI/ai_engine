@@ -127,4 +127,4 @@ The notebook uses production code paths:
 - [ ] Gradio launches after validation flag
 - [ ] Second session reuses Drive models (no redundant GGUF download)
 
-See also [COLAB_AUDIT.md](COLAB_AUDIT.md), [INSTALLATION.md](INSTALLATION.md), [MODELS_AND_AUDIO.md](MODELS_AND_AUDIO.md).
+See also [INSTALLATION.md](INSTALLATION.md) and [MODELS_AND_AUDIO.md](MODELS_AND_AUDIO.md).

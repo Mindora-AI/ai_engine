@@ -199,7 +199,6 @@ class AfriqueQwenLLM:
             )
             return len(tokens)
 
-        # Fallback using prompt string
         prompt = self.format_prompt(messages)
         tokens = llm.tokenize(prompt.encode("utf-8"), add_bos=False, special=True)
         return len(tokens)
@@ -234,12 +233,15 @@ class AfriqueQwenLLM:
         strictly constrained by the structured response contract schema via GBNF grammar.
         """
         llm = self.load_model()
-        effective_max = self._effective_max_tokens(messages)
+        prompt_tokens = self.count_tokens(messages)
+        effective_max = self._effective_max_tokens(
+            messages, prompt_tokens=prompt_tokens
+        )
         self.last_effective_max_tokens = effective_max
         if effective_max < self.max_tokens:
             print(
                 f"[LLM Info] Completion budget capped to {effective_max} tokens "
-                f"(prompt uses {self.count_tokens(messages)} of n_ctx={self.n_ctx})."
+                f"(prompt uses {prompt_tokens} of n_ctx={self.n_ctx})."
             )
 
         response_fmt = {
@@ -278,14 +280,16 @@ class AfriqueQwenLLM:
                 "The JSON contract may be truncated; partial recovery will be attempted."
             )
 
-        content = choice.get("message", {}).get("content", "")
-        return content or ""
+        content = choice.get("message", {}).get("content", "") or ""
+        return content
 
     def generate_auxiliary_json(
         self,
         messages: List[Dict[str, str]],
         schema: Dict[str, Any],
         max_tokens: int = 256,
+        *,
+        purpose: str = "auxiliary",
     ) -> Dict[str, Any]:
         """
         Auxiliary structured JSON generation (summaries, memory extraction).
@@ -322,8 +326,26 @@ class AfriqueQwenLLM:
         if not choices:
             raise ValueError("Empty auxiliary completion")
 
-        content = choices[0].get("message", {}).get("content", "") or ""
-        data = json.loads(content)
+        choice = choices[0]
+        finish_reason = choice.get("finish_reason")
+        content = choice.get("message", {}).get("content", "") or ""
+        try:
+            data = json.loads(content)
+        except json.JSONDecodeError:
+            if purpose == "rolling_summary":
+                from src.llm.rolling_summary import parse_rolling_summary_auxiliary_object
+
+                salvaged = parse_rolling_summary_auxiliary_object(content, finish_reason)
+                if salvaged is not None:
+                    return salvaged
+            raise
         if not isinstance(data, dict):
             raise ValueError("Auxiliary completion is not a JSON object")
+        if purpose == "rolling_summary":
+            from src.llm.rolling_summary import parse_rolling_summary_auxiliary_object
+
+            validated = parse_rolling_summary_auxiliary_object(content, finish_reason)
+            if validated is None:
+                raise ValueError("Invalid rolling summary auxiliary output")
+            return validated
         return data

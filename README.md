@@ -72,7 +72,7 @@ When Gate 1 detects imminent crisis language, the engine returns **deterministic
 | **New engineer** (no prior context) | This README → [docs/INSTALLATION.md](docs/INSTALLATION.md) → [docs/TEST_GUIDE.md](docs/TEST_GUIDE.md) |
 | **Backend integrator** | [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) **§8** (handbook) + [docs/API.md](docs/API.md) |
 | **ML / speech engineer** | [docs/MODELS_AND_AUDIO.md](docs/MODELS_AND_AUDIO.md) + `config/model_registry.json` |
-| **Maintainer extending core logic** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) + [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) |
+| **Maintainer extending core logic** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | **Colab operator** | [docs/COLAB.md](docs/COLAB.md) + `notebooks/MWIZERWA_Colab.ipynb` |
 
 ---
@@ -210,7 +210,7 @@ Voice turns (`POST /voice`) run **ASR → same chat path → TTS** with partial-
 
 ### 6.3 Engineering invariants
 
-These are expanded in [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the turn pipeline and state machines.
 
 - `ConversationManager.messages` is the **only** authoritative conversation history inside the engine.
 - Gate 1 always runs before LLM or exercise progression on normal paths.
@@ -464,16 +464,13 @@ Expect on the order of **400+** passing tests with mocks. Details: [docs/TESTING
 | [docs/API.md](docs/API.md) | Integrators | Endpoint reference |
 | [docs/TEST_GUIDE.md](docs/TEST_GUIDE.md) | QA / developers | Manual test every endpoint |
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | New developers | OS-specific setup, DeepKIN |
-| [docs/RUNNING.md](docs/RUNNING.md) | Operators | CLI modes and workflows |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Maintainers | Formal pipeline and state machines |
 | [docs/MODELS_AND_AUDIO.md](docs/MODELS_AND_AUDIO.md) | ML engineers | Weights, audio stack |
 | [docs/MEMORY.md](docs/MEMORY.md) | Integrators | Memory proposal dev flow |
 | [docs/TESTING.md](docs/TESTING.md) | CI / QA | Test inventory philosophy |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Everyone | Common failures |
 | [docs/COLAB.md](docs/COLAB.md) | Colab operators | Drive layout, notebook order |
-| [docs/COLAB_AUDIT.md](docs/COLAB_AUDIT.md) | Maintainers | Notebook audit notes |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Remote integrators | ngrok, endpoint registry |
-| [docs/DEVELOPER_HANDOVER.md](docs/DEVELOPER_HANDOVER.md) | Core engineers | Invariants when changing code |
 
 ---
 
@@ -581,10 +578,11 @@ or
 ```powershell
 python run_assistant.py --mode text
 python run_assistant.py --mode text-voice
+python run_assistant.py --mode voice-text --audio-file path\to\user.wav
 python run_assistant.py --mode voice --audio-file path\to\user.wav
 ```
 
-See [docs/RUNNING.md](docs/RUNNING.md).
+Use `python run_assistant.py --help` for all options. In an interactive session, type `/clear` to reset the conversation or `exit` to quit.
 
 ### Google Colab
 

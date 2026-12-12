@@ -2,7 +2,10 @@ import os
 from typing import List, Dict, Optional, Tuple, Any
 
 from src.llm.prompts import SYSTEM_PROMPT
-from src.llm.rolling_summary import merge_turns_into_summary, summary_context_message
+from src.llm.rolling_summary import (
+    merge_rolling_summary_into_system_content,
+    merge_turns_into_summary,
+)
 from src.memory.types import PendingContextFold
 from src.llm.afrique_qwen import AfriqueQwenLLM
 from src.llm.response_cleaner import clean_response
@@ -273,23 +276,26 @@ class ConversationManager:
         self._pending_context_fold = None
         self.last_summarization_failed = False
 
-        system_content = _format_per_turn_system_prompt(
-            self.system_prompt, detected_language,
-            mode=mode,
-            ambiguous_language=ambiguous_language,
-            requires_clarification=requires_clarification,
-            persistent_memory_summary=persistent_memory_summary,
-        )
-        candidate_system_msg = {"role": "system", "content": system_content}
         user_msg = {"role": "user", "content": user_text}
         budget = self.get_available_budget()
         min_tail_msgs = max(0, self.verbatim_tail_turns) * 2
-        summary_blocks: List[Dict[str, str]] = []
-        if self.rolling_summary.strip():
-            summary_blocks = [summary_context_message(self.rolling_summary)]
+
+        def _candidate_system_content(rolling_summary: str) -> str:
+            base = _format_per_turn_system_prompt(
+                self.system_prompt,
+                detected_language,
+                mode=mode,
+                ambiguous_language=ambiguous_language,
+                requires_clarification=requires_clarification,
+                persistent_memory_summary=persistent_memory_summary,
+            )
+            return merge_rolling_summary_into_system_content(base, rolling_summary)
+
+        def _candidate_system_msg(rolling_summary: str) -> Dict[str, str]:
+            return {"role": "system", "content": _candidate_system_content(rolling_summary)}
 
         # Step 1: Check minimal candidate (system prompt + user message)
-        minimal_candidate = [candidate_system_msg] + summary_blocks + [user_msg]
+        minimal_candidate = [_candidate_system_msg(self.rolling_summary), user_msg]
         minimal_tokens = self.count_tokens(minimal_candidate)
         if minimal_tokens > budget:
             raise OversizedMessageError(
@@ -310,12 +316,15 @@ class ConversationManager:
                 removed_for_summary.extend(candidate_history[:2])
                 candidate_history = candidate_history[2:]
 
-        def _assemble( history: List[Dict[str, str]], summary: str) -> List[Dict[str, str]]:
-            blocks = [summary_context_message(summary)] if summary.strip() else summary_blocks
-            return [candidate_system_msg] + blocks + history + [user_msg]
+        def _assemble(history: List[Dict[str, str]], summary: str) -> List[Dict[str, str]]:
+            return [_candidate_system_msg(summary)] + history + [user_msg]
 
         working_summary = self.rolling_summary
         candidate_messages = _assemble(candidate_history, working_summary)
+
+        removed_before_fold = len(removed_for_summary)
+        history_at_fold_start = list(candidate_history)
+        summary_at_fold_start = working_summary
 
         # Step 3: Fold older turns into rolling summary when over budget; keep verbatim tail.
         while len(candidate_history) > min_tail_msgs and self.count_tokens(candidate_messages) > budget:
@@ -324,6 +333,10 @@ class ConversationManager:
                 merged = merge_turns_into_summary(self.llm, working_summary, pair)
                 if not merged:
                     self.last_summarization_failed = True
+                    working_summary = summary_at_fold_start
+                    candidate_history = list(history_at_fold_start)
+                    removed_for_summary = removed_for_summary[:removed_before_fold]
+                    candidate_messages = _assemble(candidate_history, working_summary)
                     break
                 working_summary = merged
                 candidate_history = candidate_history[2:]
@@ -332,11 +345,19 @@ class ConversationManager:
             else:
                 break
 
-        # Fallback trim only when rolling summary is disabled (legacy drop-oldest behavior).
-        if (
-            not self.rolling_summary_enabled
-            and not self.last_summarization_failed
-        ):
+        # Degraded trim: drop oldest pairs without summary when rolling fold failed or still over budget.
+        if self.rolling_summary_enabled:
+            if self.last_summarization_failed or self.count_tokens(candidate_messages) > budget:
+                while (
+                    len(candidate_history) > min_tail_msgs
+                    and self.count_tokens(candidate_messages) > budget
+                ):
+                    removed_for_summary.extend(candidate_history[:2])
+                    candidate_history = candidate_history[2:]
+                    candidate_messages = _assemble(candidate_history, working_summary)
+
+        # Fallback trim when rolling summary is disabled (legacy drop-oldest behavior).
+        elif not self.last_summarization_failed:
             while (
                 len(candidate_history) >= 2
                 and self.count_tokens(candidate_messages) > budget
