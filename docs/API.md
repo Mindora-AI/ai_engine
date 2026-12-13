@@ -9,7 +9,11 @@ pip install -r requirements-api.txt
 python scripts/serve_api.py
 ```
 
-Environment: `MWIZERWA_API_HOST`, `MWIZERWA_API_PORT`, `MWIZERWA_MODELS_DIR`, `MWIZERWA_LLM_N_GPU_LAYERS`, `MWIZERWA_MAX_UPLOAD_BYTES` (default 25 MiB).
+Environment: `MWIZERWA_API_HOST`, `MWIZERWA_API_PORT`, `MWIZERWA_API_MODE`, `MWIZERWA_MODELS_DIR`, `MWIZERWA_LLM_N_GPU_LAYERS`, `MWIZERWA_LLM_N_THREADS`, `MWIZERWA_MAX_UPLOAD_BYTES` (default 25 MiB). The private backend inference route additionally requires `MWIZERWA_INTERNAL_API_KEY`; see [BACKEND_INFERENCE_INTEGRATION.md](BACKEND_INFERENCE_INTEGRATION.md).
+
+`POST /internal/v1/generate` is a private server-to-server model-provider route. It is excluded from the public OpenAPI schema, requires `X-Internal-API-Key`, and is intentionally separate from the standalone `/chat` orchestration contract. Do not call it from a browser or frontend.
+
+Set `MWIZERWA_API_MODE=provider` in the backend deployment to disable standalone chat, voice, audio, docs, and OpenAPI routes. The default `standalone` mode preserves the existing local developer API.
 
 ## Endpoints
 

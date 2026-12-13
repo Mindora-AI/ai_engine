@@ -461,6 +461,7 @@ Expect on the order of **400+** passing tests with mocks. Details: [docs/TESTING
 |----------|----------|----------|
 | **README.md** (this file) | Everyone | Orientation, architecture, repo map |
 | [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) | Backend / frontend leads | Boundaries, contracts, handbook §8 |
+| [docs/BACKEND_INFERENCE_INTEGRATION.md](docs/BACKEND_INFERENCE_INTEGRATION.md) | NestJS backend leads | Private provider contract, auth, queue and timeout guidance |
 | [docs/API.md](docs/API.md) | Integrators | Endpoint reference |
 | [docs/TEST_GUIDE.md](docs/TEST_GUIDE.md) | QA / developers | Manual test every endpoint |
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | New developers | OS-specific setup, DeepKIN |
@@ -468,6 +469,7 @@ Expect on the order of **400+** passing tests with mocks. Details: [docs/TESTING
 | [docs/MODELS_AND_AUDIO.md](docs/MODELS_AND_AUDIO.md) | ML engineers | Weights, audio stack |
 | [docs/MEMORY.md](docs/MEMORY.md) | Integrators | Memory proposal dev flow |
 | [docs/TESTING.md](docs/TESTING.md) | CI / QA | Test inventory philosophy |
+| [docs/CI_CD.md](docs/CI_CD.md) | Maintainers | CI checks, source artifacts, and versioned releases |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Everyone | Common failures |
 | [docs/COLAB.md](docs/COLAB.md) | Colab operators | Drive layout, notebook order |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Remote integrators | ngrok, endpoint registry |
@@ -535,6 +537,9 @@ First use downloads Whisper Small into the Hugging Face cache.
 | `MWIZERWA_POCKET_FR_VOICE` | `estelle` | Optional French Pocket voice override |
 | `MWIZERWA_PROJECT_ROOT` | Auto from checkout | Colab / custom layouts |
 | `MWIZERWA_API_HOST` | `127.0.0.1` | API bind address |
+| `MWIZERWA_API_MODE` | `standalone` | `provider` exposes only `/health` and the authenticated model route |
+| `MWIZERWA_INTERNAL_API_KEY` | unset | Enables authenticated private inference endpoint |
+| `MWIZERWA_LLM_N_THREADS` | `6` | CPU inference threads |
 | `MWIZERWA_API_PORT` | `8000` | API port |
 | `MWIZERWA_LLM_N_GPU_LAYERS` | `0` | llama.cpp GPU layers (`0` = CPU) |
 | `MWIZERWA_MAX_UPLOAD_BYTES` | 25 MiB | Max audio upload |

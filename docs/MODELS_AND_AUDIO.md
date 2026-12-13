@@ -22,11 +22,12 @@ This guide documents the model assets, loading mechanisms, audio pipelines, and 
 - **Chat Template:** Jinja2 template natively embedded in the GGUF file.
 
 ### 1.3 CPU Thread Configuration
-In `src/llm/afrique_qwen.py`, CPU thread allocation defaults to:
-$$\text{threads} = \max(1, \text{os.cpu\_count()} - 1)$$
-To determine optimal thread counts on your CPU, run:
+The LLM defaults to 6 CPU inference threads. Set `MWIZERWA_LLM_N_THREADS` before
+starting the engine to override this value for your machine. The checked-in CPU
+benchmark measures production JSON generation at 4, 6, and 8 threads; rerun it
+after changing hardware or when competing workloads affect the engine:
 ```powershell
-python scripts/benchmark_cpu_threads.py
+\.venv\Scripts\python.exe scripts/benchmark_cpu_threads.py
 ```
 
 ---

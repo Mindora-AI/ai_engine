@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import Response
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
+from fastapi.responses import JSONResponse, Response
 
 from src.api.audio_utils import max_upload_bytes, safe_unlink, write_upload_to_tempfile
 from src.api.schemas import (
@@ -24,6 +26,10 @@ from src.api.schemas import (
     VoiceResponse,
     TurnContextRequest,
 )
+from src.api.internal_schemas import (
+    InternalGenerateRequest,
+    InternalGenerateResponse,
+)
 from src.memory.consent import ConsentDecision
 from src.memory.dev_consent import dev_memory_consent_enabled
 from src.api.context_mapping import build_turn_context
@@ -31,12 +37,36 @@ from src.conversation.context_integration import TurnContextValidationError
 from src.api.readiness import build_backend_readiness
 from src.api.service import _public_metadata, get_api_service
 from src.asr.exceptions import UnsupportedASRLanguageError, WhisperASRNotAvailableError
+from src.llm.afrique_qwen import InferenceInputError
 from src.tts.tts_engine import TTSSynthesisError, UnsupportedTTSLanguageError
 
 logger = logging.getLogger(__name__)
 
 SUPPORTED_TTS_LANGS = ("rw", "en", "fr")
 SUPPORTED_ASR_LANGS = ("rw", "en", "fr")
+API_MODE = os.environ.get("MWIZERWA_API_MODE", "standalone").strip().lower()
+if API_MODE not in {"standalone", "provider"}:
+    raise RuntimeError("MWIZERWA_API_MODE must be 'standalone' or 'provider'.")
+
+
+def require_internal_api_key(
+    supplied_key: Optional[str] = Header(default=None, alias="X-Internal-API-Key"),
+) -> None:
+    """Fail closed unless a private backend credential is configured and valid."""
+    expected_key = os.environ.get("MWIZERWA_INTERNAL_API_KEY", "")
+    if not expected_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Internal inference endpoint is not enabled.",
+        )
+    if supplied_key is None or not hmac.compare_digest(
+        supplied_key.encode("utf-8"), expected_key.encode("utf-8")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid internal service credential.",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
 
 
 def _normalize_asr_language_form(language: Optional[str]) -> Optional[str]:
@@ -66,12 +96,26 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="MWIZERWA AI API",
     version="1.1.0",
+    docs_url=None if API_MODE == "provider" else "/docs",
+    redoc_url=None if API_MODE == "provider" else "/redoc",
+    openapi_url=None if API_MODE == "provider" else "/openapi.json",
     lifespan=lifespan,
     description=(
         "Text and voice API for MWIZERWA. Languages: Kinyarwanda (rw), English (en), French (fr). "
         f"Max audio upload: {max_upload_bytes() // (1024 * 1024)} MB."
     ),
 )
+
+
+@app.middleware("http")
+async def restrict_provider_mode(request: Request, call_next):
+    """Expose only readiness and private inference in backend provider mode."""
+    if API_MODE == "provider" and request.url.path not in {
+        "/health",
+        "/internal/v1/generate",
+    }:
+        return JSONResponse(status_code=404, content={"detail": "Not found."})
+    return await call_next(request)
 
 
 @app.get(
@@ -92,6 +136,54 @@ def health():
         status="unavailable",
         engine_initialized=False,
         backends=backends,
+    )
+
+
+@app.post(
+    "/internal/v1/generate",
+    response_model=InternalGenerateResponse,
+    include_in_schema=False,
+    responses={401: {"model": ErrorResponse}, 502: {"model": ErrorResponse}},
+)
+def generate_for_backend(
+    body: InternalGenerateRequest,
+    _: None = Depends(require_internal_api_key),
+) -> InternalGenerateResponse:
+    """Private model-provider route; backend owns turn orchestration and state."""
+    service = get_api_service()
+    if not service.engine_initialized:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Inference model is not ready.",
+        )
+    try:
+        result = service.generate_provider_output(
+            task=body.task,
+            system=body.system,
+            input_data=body.input_data,
+            schema=body.output_schema,
+            max_output_tokens=body.max_output_tokens,
+            temperature=body.temperature,
+        )
+    except InferenceInputError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The provider prompt exceeds the model's configured context budget.",
+        ) from None
+    except Exception as exc:
+        logger.error(
+            "Internal inference failed request_id=%s error_type=%s",
+            body.request_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The model could not produce a valid structured response.",
+        ) from None
+    return InternalGenerateResponse(
+        request_id=body.request_id,
+        schema_version=body.schema_version,
+        **result,
     )
 
 

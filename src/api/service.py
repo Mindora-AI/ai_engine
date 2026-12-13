@@ -147,6 +147,30 @@ class MWIZERWAApiService:
 
         return sid, result
 
+    def generate_provider_output(
+        self,
+        *,
+        task: str,
+        system: str,
+        input_data: Dict[str, Any],
+        schema: Dict[str, Any],
+        max_output_tokens: int,
+        temperature: float,
+    ) -> Dict[str, Any]:
+        """Run one backend-owned inference task on the shared model instance."""
+        if not self.engine_initialized or self._llm is None:
+            raise RuntimeError("Inference model is not initialized.")
+        # llama.cpp model contexts are not shared concurrently by this service.
+        with self._inference_lock:
+            return self._llm.generate_task_json(
+                task=task,
+                system=system,
+                input_data=input_data,
+                schema=schema,
+                max_output_tokens=max_output_tokens,
+                temperature=temperature,
+            )
+
     def reset_session(self, session_id: str) -> bool:
         with self._sessions_lock:
             engine = self._sessions.get(session_id)

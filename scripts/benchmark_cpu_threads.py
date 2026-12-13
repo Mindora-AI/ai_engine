@@ -1,162 +1,123 @@
-"""
-CPU Thread Benchmarking Script for AfriqueQwen.
-Evaluates n_threads in [4, 6, 8] across multiple trials.
-Measures:
-- Model initialization time
-- Prompt evaluation time & speed (tokens/sec)
-- Generation time & speed (tokens/sec)
-- Total latency
-- CPU utilization and RAM usage
+"""Benchmark AfriqueQwen CPU thread counts using production JSON generation.
+
+This compares warm inference, not cold model loading. Each trial resets llama.cpp's
+KV cache so prompt evaluation is measured consistently. Generated token counts are
+computed by the model tokenizer rather than counting stream chunks.
 """
 
+from __future__ import annotations
+
+import gc
+import json
+import statistics
 import sys
 import time
 from pathlib import Path
+from typing import Any
+
 import psutil
 
-# Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.llm.afrique_qwen import AfriqueQwenLLM
+from src.llm.afrique_qwen import AfriqueQwenLLM, STRUCTURED_RESPONSE_SCHEMA
 from src.llm.prompts import SYSTEM_PROMPT
 
+PROMPTS = [
+    "Muraho neza, amakuru ki?",
+    "Hello, I am feeling a bit stressed with my work today.",
+    "Bonjour, je me sens un peu dépassé en ce moment.",
+]
+THREAD_COUNTS = (4, 6, 8)
+TRIALS = 2
+MAX_TOKENS = 192
 
-def get_mem_mb():
-    return psutil.Process().memory_info().rss / (1024 * 1024)
 
-
-def benchmark_config(n_threads: int, trials: int = 2):
-    print(f"\n=======================================================")
-    print(f"BENCHMARKING CONFIGURATION: n_threads = {n_threads} ({trials} trials)")
-    print(f"=======================================================")
-
-    results = []
+def run_trial(llm: AfriqueQwenLLM, user_text: str, trial: int) -> dict[str, Any]:
+    model = llm.load_model()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": "Muraho neza! Amakuru ki?"},
+        {"role": "user", "content": user_text},
     ]
-
-    for trial in range(1, trials + 1):
-        print(f"\n--- Trial {trial}/{trials} (threads={n_threads}) ---")
-        mem_before = get_mem_mb()
-
-        # 1. Model Initialization Time
-        t_init_start = time.time()
-        llm = AfriqueQwenLLM(n_ctx=4096, n_threads=n_threads, max_tokens=64)
-        model = llm.load_model()
-        t_init = time.time() - t_init_start
-        mem_after_load = get_mem_mb()
-
-        prompt_tokens = llm.count_tokens(messages)
-
-        # 2. Prompt Evaluation & Token Generation Timing via Streaming
-        cpu_samples = []
-        psutil.cpu_percent(interval=None)  # prime cpu monitor
-
-        t_start = time.time()
-        response_stream = model.create_chat_completion(
-            messages=messages,
-            max_tokens=64,
-            temperature=0.7,
-            top_p=0.9,
-            stream=True,
-        )
-
-        first_token_time = None
-        tokens_generated = 0
-        chunks_text = []
-
-        for chunk in response_stream:
-            cpu_samples.append(psutil.cpu_percent(interval=None))
-            choices = chunk.get("choices", [])
-            if choices:
-                delta = choices[0].get("delta", {})
-                content = delta.get("content", "")
-                if content:
-                    if first_token_time is None:
-                        first_token_time = time.time()
-                    chunks_text.append(content)
-                    tokens_generated += 1
-
-        t_end = time.time()
-        mem_peak = get_mem_mb()
-
-        prompt_eval_time = (first_token_time - t_start) if first_token_time else 0.0
-        generation_time = (t_end - first_token_time) if first_token_time else 0.0
-        total_time = t_end - t_start
-        prompt_tps = prompt_tokens / prompt_eval_time if prompt_eval_time > 0 else 0.0
-        gen_tps = tokens_generated / generation_time if generation_time > 0 else 0.0
-        avg_cpu = sum(cpu_samples) / len(cpu_samples) if cpu_samples else 0.0
-
-        print(f"Init Time:         {t_init:.2f}s")
-        print(f"Prompt Tokens:     {prompt_tokens}")
-        print(f"Prompt Eval Time:  {prompt_eval_time:.2f}s ({prompt_tps:.2f} t/s)")
-        print(f"Generated Tokens:  {tokens_generated}")
-        print(f"Generation Time:   {generation_time:.2f}s ({gen_tps:.2f} t/s)")
-        print(f"Total Infer Time:  {total_time:.2f}s")
-        print(f"Avg CPU %:         {avg_cpu:.1f}%")
-        print(f"RAM Loaded / Peak: {mem_after_load:.1f} MB / {mem_peak:.1f} MB")
-
-        results.append({
-            "t_init": t_init,
-            "prompt_tokens": prompt_tokens,
-            "prompt_eval_time": prompt_eval_time,
-            "prompt_tps": prompt_tps,
-            "gen_tokens": tokens_generated,
-            "gen_time": generation_time,
-            "gen_tps": gen_tps,
-            "total_time": total_time,
-            "avg_cpu": avg_cpu,
-            "mem_load": mem_after_load,
-            "mem_peak": mem_peak,
-        })
-
-        # Explicitly unload model to reset for next trial
-        del model
-        del llm._llm
-
-    # Averages
-    avg = {
-        "n_threads": n_threads,
-        "t_init": sum(r["t_init"] for r in results) / len(results),
-        "prompt_eval_time": sum(r["prompt_eval_time"] for r in results) / len(results),
-        "prompt_tps": sum(r["prompt_tps"] for r in results) / len(results),
-        "gen_tokens": sum(r["gen_tokens"] for r in results) / len(results),
-        "gen_time": sum(r["gen_time"] for r in results) / len(results),
-        "gen_tps": sum(r["gen_tps"] for r in results) / len(results),
-        "total_time": sum(r["total_time"] for r in results) / len(results),
-        "avg_cpu": sum(r["avg_cpu"] for r in results) / len(results),
-        "mem_load": sum(r["mem_load"] for r in results) / len(results),
-        "mem_peak": sum(r["mem_peak"] for r in results) / len(results),
+    prompt_tokens = llm.count_tokens(messages)
+    model.reset()
+    started = time.perf_counter()
+    first_token_at = None
+    chunks: list[str] = []
+    finish_reason = None
+    stream = model.create_chat_completion(
+        messages=messages,
+        temperature=llm.temperature,
+        top_p=llm.top_p,
+        max_tokens=MAX_TOKENS,
+        stream=True,
+        response_format={"type": "json_object", "schema": STRUCTURED_RESPONSE_SCHEMA},
+    )
+    for chunk in stream:
+        choices = chunk.get("choices", [])
+        if not choices:
+            continue
+        choice = choices[0]
+        finish_reason = choice.get("finish_reason") or finish_reason
+        content = choice.get("delta", {}).get("content", "")
+        if content:
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
+            chunks.append(content)
+    finished = time.perf_counter()
+    raw = "".join(chunks)
+    generated_tokens = llm.count_text_tokens(raw) if raw else 0
+    ttft = first_token_at - started if first_token_at else finished - started
+    decode_s = finished - first_token_at if first_token_at else 0.0
+    process = psutil.Process()
+    return {
+        "trial": trial,
+        "prompt_tokens": prompt_tokens,
+        "generated_tokens": generated_tokens,
+        "ttft_s": round(ttft, 3),
+        "decode_s": round(decode_s, 3),
+        "total_s": round(finished - started, 3),
+        "prompt_tps": round(prompt_tokens / ttft, 2) if ttft else 0.0,
+        "generation_tps": round(generated_tokens / decode_s, 2) if decode_s else 0.0,
+        "finish_reason": finish_reason,
+        "process_rss_gb": round(process.memory_info().rss / 1024**3, 2),
+        "system_available_ram_gb": round(psutil.virtual_memory().available / 1024**3, 2),
     }
 
-    print(f"\n>>> SUMMARY FOR n_threads = {n_threads}:")
-    print(f"Avg Init Time:        {avg['t_init']:.2f}s")
-    print(f"Avg Prompt Eval:      {avg['prompt_eval_time']:.2f}s ({avg['prompt_tps']:.2f} t/s)")
-    print(f"Avg Gen Speed:        {avg['gen_tps']:.2f} t/s")
-    print(f"Avg Total Infer Time: {avg['total_time']:.2f}s")
-    print(f"Avg CPU:              {avg['avg_cpu']:.1f}%")
-    print(f"Avg RAM Peak:         {avg['mem_peak']:.1f} MB")
-    return avg
 
-
-def main():
-    print("Starting CPU Thread Benchmarking (4, 6, 8 threads)...")
-    all_summaries = []
-    for th in [4, 6, 8]:
-        summary = benchmark_config(n_threads=th, trials=2)
-        all_summaries.append(summary)
-
-    print("\n" + "=" * 75)
-    print("FINAL COMPARISON TABLE")
-    print("=" * 75)
-    print(f"{'Threads':<8}{'Init(s)':<10}{'Prompt(t/s)':<14}{'Gen(t/s)':<12}{'Total(s)':<12}{'CPU(%)':<10}{'RAM(MB)':<10}")
-    print("-" * 75)
-    for s in all_summaries:
-        print(f"{s['n_threads']:<8}{s['t_init']:<10.2f}{s['prompt_tps']:<14.2f}{s['gen_tps']:<12.2f}{s['total_time']:<12.2f}{s['avg_cpu']:<10.1f}{s['mem_peak']:<10.1f}")
-    print("=" * 75)
+def main() -> None:
+    results: dict[str, Any] = {
+        "model": str(AfriqueQwenLLM().model_path),
+        "cpu_logical": psutil.cpu_count(logical=True),
+        "cpu_physical": psutil.cpu_count(logical=False),
+        "system_ram_gb": round(psutil.virtual_memory().total / 1024**3, 2),
+        "thread_configs": {},
+    }
+    for threads in THREAD_COUNTS:
+        print(f"Starting {threads}-thread config", flush=True)
+        llm = AfriqueQwenLLM(n_ctx=4096, n_threads=threads, max_tokens=MAX_TOKENS)
+        llm.load_model()
+        trial_results = []
+        for index in range(TRIALS):
+            prompt = PROMPTS[(threads // 2 + index) % len(PROMPTS)]
+            measurement = run_trial(llm, prompt, index + 1)
+            measurement["prompt_language_sample"] = prompt
+            trial_results.append(measurement)
+            print(json.dumps({"threads": threads, **measurement}, ensure_ascii=False), flush=True)
+        results["thread_configs"][str(threads)] = {
+            "trials": trial_results,
+            "median_total_s": round(statistics.median(x["total_s"] for x in trial_results), 3),
+            "median_ttft_s": round(statistics.median(x["ttft_s"] for x in trial_results), 3),
+            "median_prompt_tps": round(statistics.median(x["prompt_tps"] for x in trial_results), 2),
+            "median_generation_tps": round(statistics.median(x["generation_tps"] for x in trial_results), 2),
+        }
+        del llm
+        gc.collect()
+    output = PROJECT_ROOT / "benchmarks" / "cpu_threads_latest.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Saved {output}", flush=True)
 
 
 if __name__ == "__main__":

@@ -419,7 +419,15 @@ Extracting an application responsibility must **never** break the AI engine's ab
 
 ## 8. Backend integration handbook
 
-This section is the **primary handoff** for application backend developers. Canonical request/response shapes live in `src/api/schemas.py`; HTTP wiring in `src/api/app.py`. Operational runbook: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md). Endpoint reference: [docs/API.md](docs/API.md).
+This section is the **primary handoff** for application backend developers. For the new NestJS therapeutic-house platform, use the private inference boundary in [BACKEND_INFERENCE_INTEGRATION.md](docs/BACKEND_INFERENCE_INTEGRATION.md). The existing contracts below describe standalone compatibility and the earlier exercise-chat integration; they are not the public API contract for that platform. Canonical schemas live in `src/api/internal_schemas.py` for private inference and `src/api/schemas.py` for standalone HTTP; route wiring lives in `src/api/app.py`.
+
+### Preferred boundary for the new backend
+
+- The backend owns authenticated public routes, purpose-specific consent, turn queue/status, safety workflow, user and session state, catalogue eligibility, validation, persistence, and events.
+- Its worker calls the private `POST /internal/v1/generate` endpoint with a trusted task prompt, minimized JSON context, and output schema. The endpoint is disabled unless `MWIZERWA_INTERNAL_API_KEY` is configured and compares the `X-Internal-API-Key` header in constant time.
+- The AI service owns only AfriqueQwen inference for this contract. It does not persist the output, access backend data, select arbitrary tools, or commit an action. The backend validates the response and current state before any write or user-visible action.
+- Keep `/chat`, `/voice`, and their in-memory session/exercise behavior for standalone compatibility. Do not expose them as the authenticated product API or run them as a second source of backend session and catalogue truth.
+- Inference is synchronous inside the private endpoint, so call it only from the backend worker. The backend must set a deadline appropriate to CPU inference and avoid blind retries after timeouts; see the performance guidance in the linked contract.
 
 ### 8.1. System architecture
 
